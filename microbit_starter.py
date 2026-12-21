@@ -14,7 +14,7 @@ def get_label():
         buffer = buffer + str(data, "utf-8")
         if "\n" in buffer:
             lines = buffer.split("\n")
-            current = lines[-2].strip()
+            current = lines[-2].strip().lower()
             buffer = lines[-1]
     return current
 # ---- end provided ----
