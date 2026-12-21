@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI → micro:bit Bridge</title>
+<style>
+  :root { --navy:#14213D; --red:#C8102E; --gold:#E0A526; --ink:#1F2937; --muted:#5B6475; --tint:#EEF2F8; --goldt:#FBF1D9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Calibri, "Segoe UI", system-ui, sans-serif; color:var(--ink); background:#fff; }
+  header { background:var(--navy); color:#fff; padding:14px 24px; display:flex; align-items:baseline; gap:16px; }
+  header h1 { margin:0; font-family: Cambria, Georgia, serif; font-size:26px; }
+  header span { color:var(--gold); font-size:13px; letter-spacing:2px; text-transform:uppercase; font-weight:bold; }
+  main { padding:18px 24px; max-width:1200px; margin:0 auto; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  input[type=text] { flex:1; min-width:320px; font-size:16px; padding:10px 12px; border:2px solid var(--tint); border-radius:8px; }
+  button { font-size:16px; font-weight:bold; padding:10px 16px; border:0; border-radius:8px; cursor:pointer; background:var(--navy); color:#fff; }
+  button.red { background:var(--red); }
+  button.light { background:var(--tint); color:var(--navy); }
+  button:disabled { opacity:.45; cursor:default; }
+  #status { margin:10px 0 16px; padding:10px 14px; border-radius:8px; background:var(--tint); font-size:15px; }
+  #status.err { background:#FDE2E4; color:#8A0F1F; }
+  #status.ok { background:#E3F4E8; color:#1E5631; }
+  .grid { display:grid; grid-template-columns: 420px 1fr; gap:20px; }
+  .card { background:#fff; border:1px solid var(--tint); border-radius:10px; padding:14px; box-shadow:0 2px 6px rgba(0,0,0,.06); }
+  .label { font-size:12px; letter-spacing:2px; font-weight:bold; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
+  #view { width:392px; height:392px; background:var(--tint); border-radius:8px; display:flex; align-items:center; justify-content:center; overflow:hidden; color:var(--muted); }
+  #view canvas { width:392px; height:392px; }
+  #sent { font-family:Cambria, Georgia, serif; font-size:56px; font-weight:bold; color:var(--navy); min-height:70px; word-break:break-word; }
+  #sent.unsure { color:var(--muted); }
+  #sentMeta { color:var(--muted); font-size:14px; min-height:18px; }
+  .bar { display:grid; grid-template-columns: 150px 1fr 56px; gap:10px; align-items:center; margin:6px 0; }
+  .bar .name { font-weight:bold; color:var(--navy); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar .track { height:22px; background:var(--tint); border-radius:4px; overflow:hidden; }
+  .bar .fill { height:100%; width:0; background:var(--navy); transition:width .08s; }
+  .bar.top .fill { background:var(--red); }
+  .bar .pct { text-align:right; font-weight:bold; }
+  .settings { display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-top:14px; }
+  .settings label { font-weight:bold; color:var(--navy); display:block; margin-bottom:4px; }
+  .settings small { color:var(--muted); display:block; }
+  input[type=range] { width:100%; }
+  #log { font-family:"Courier New", monospace; font-size:14px; background:#1B2233; color:#E8EAF0; border-radius:8px; padding:10px 12px; height:150px; overflow:auto; white-space:pre; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:bold; }
+  .pill.off { background:var(--goldt); color:#7A5A00; }
+  .pill.on { background:#E3F4E8; color:#1E5631; }
+  footer { color:var(--muted); font-size:13px; margin:18px 0; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header><span>CS Principles · Q4</span><h1>AI → micro:bit Bridge</h1></header>
+<main>
+  <div class="row">
+    <input id="url" type="text" placeholder="Paste your Teachable Machine model link, like https://teachablemachine.withgoogle.com/models/abc123/">
+    <button id="start">Start</button>
+    <button id="connect" class="red">Connect micro:bit</button>
+    <span id="boardPill" class="pill off">No micro:bit: test mode</span>
+  </div>
+  <div id="status">Paste your model link and click Start. No micro:bit? It still works: the log shows what would be sent.</div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label" id="viewLabel">Camera</div>
+      <div id="view">Not started</div>
+    </div>
+    <div>
+      <div class="card">
+        <div class="label">Sending to the micro:bit</div>
+        <div id="sent">—</div>
+        <div id="sentMeta"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="label">Confidence per class</div>
+        <div id="bars"></div>
+        <div class="settings">
+          <div>
+            <label for="thresh">Confidence cutoff: <span id="threshVal">80</span>%</label>
+            <input id="thresh" type="range" min="50" max="99" value="80">
+            <small>Below this, it sends <b>unsure</b> instead of a class.</small>
+          </div>
+          <div>
+            <label for="hold">Hold time: <span id="holdVal">500</span> ms</label>
+            <input id="hold" type="range" min="0" max="2000" step="100" value="500">
+            <small>The answer has to stay the same this long before it's sent. Stops flicker.</small>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="row" style="justify-content:space-between">
+          <div class="label" style="margin:0">Sent so far</div>
+          <button id="resend" class="light" disabled>Send again</button>
+        </div>
+        <div id="log" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </div>
+  <footer>Works in Chrome or Edge on a laptop. Keep this tab in front while it runs. Your camera and microphone stay in this browser; nothing is uploaded.</footer>
+</main>
+
+<script>
+// ---------- library locations (the same versions Teachable Machine's own export code uses) ----------
+const LIBS = {
+  tf:    "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js",
+  image: "https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js",
+  pose:  "https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js",
+  audio: "https://cdn.jsdelivr.net/npm/@tensorflow-models/speech-commands@0.4.0/dist/speech-commands.min.js"
+};
+const SIZE = 392;
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  url: $("url"), start: $("start"), connect: $("connect"), pill: $("boardPill"), status: $("status"),
+  view: $("view"), viewLabel: $("viewLabel"), sent: $("sent"), sentMeta: $("sentMeta"), bars: $("bars"),
+  thresh: $("thresh"), threshVal: $("threshVal"), hold: $("hold"), holdVal: $("holdVal"), log: $("log"), resend: $("resend")
+};
+
+function setStatus(msg, kind) { ui.status.textContent = msg; ui.status.className = kind || ""; }
+
+// ---------- decision logic: cutoff + hold time, send only on change ----------
+// Kept as a plain object so it can be tested on its own.
+const Decider = {
+  candidate: null, since: 0, sent: null,
+  reset() { this.candidate = null; this.since = 0; this.sent = null; },
+  // probs: array of numbers 0..1; labels: array of strings; returns the label to send now, or null
+  step(probs, labels, cutoffPct, holdMs, now) {
+    let best = 0;
+    for (let i = 1; i < probs.length; i++) if (probs[i] > probs[best]) best = i;
+    const name = String(labels[best]).trim().toLowerCase();
+    const out = probs[best] * 100 >= cutoffPct ? name : "unsure";
+    if (out !== this.candidate) { this.candidate = out; this.since = now; }
+    if (now - this.since >= holdMs && out !== this.sent) { this.sent = out; return out; }
+    return null;
+  }
+};
+
+// ---------- micro:bit over USB (Web Serial) ----------
+const Board = {
+  port: null, writer: null, queue: Promise.resolve(),
+  get connected() { return !!this.writer; },
+  async connect() {
+    if (!("serial" in navigator)) throw new Error("This browser can't talk to a micro:bit. Use Chrome or Edge on a laptop.");
+    // micro:bit V2 USB vendor id is 0x0D28; the filter just puts it at the top of the list.
+    this.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0D28 }] });
+    await this.port.open({ baudRate: 115200 });
+    this.writer = this.port.writable.getWriter();
+  },
+  async disconnect() {
+    try { if (this.writer) { this.writer.releaseLock(); } } catch (e) {}
+    try { if (this.port) { await this.port.close(); } } catch (e) {}
+    this.writer = null; this.port = null;
+  },
+  send(text) {
+    if (!this.writer) return Promise.resolve(false);
+    const data = new TextEncoder().encode(text + "\n");
+    this.queue = this.queue.then(() => this.writer.write(data)).then(() => true).catch((e) => {
+      logLine("! write failed: " + e.message); onBoardLost(); return false;
+    });
+    return this.queue;
+  }
+};
+
+function updatePill() {
+  if (Board.connected) { ui.pill.textContent = "micro:bit connected"; ui.pill.className = "pill on"; ui.connect.textContent = "Disconnect"; }
+  else { ui.pill.textContent = "No micro:bit: test mode"; ui.pill.className = "pill off"; ui.connect.textContent = "Connect micro:bit"; }
+}
+function onBoardLost() { Board.disconnect(); updatePill(); setStatus("The micro:bit disconnected. Check the cable, then click Connect micro:bit.", "err"); }
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", (e) => { if (Board.port && e.target === Board.port) onBoardLost(); });
+
+ui.connect.addEventListener("click", async () => {
+  if (Board.connected) { await Board.disconnect(); updatePill(); setStatus("Disconnected. Still running in test mode."); return; }
+  try {
+    await Board.connect(); updatePill();
+    setStatus("micro:bit connected. Labels are being sent over USB.", "ok");
+    if (Decider.sent) Board.send(Decider.sent);
+  } catch (e) {
+    await Board.disconnect(); updatePill();
+    if (e.name === "NotFoundError") setStatus("No micro:bit picked. Click Connect micro:bit and choose it from the list.", "err");
+    else if (e.name === "NetworkError" || /open/i.test(e.message)) setStatus("The micro:bit is busy. Close or disconnect the Python editor tab, then try again.", "err");
+    else setStatus(e.message, "err");
+  }
+});
+
+// ---------- output: big label, log ----------
+const logLines = [];
+function logLine(s) {
+  const t = new Date().toLocaleTimeString();
+  logLines.push(t + "  " + s); if (logLines.length > 60) logLines.shift();
+  ui.log.textContent = logLines.join("\n"); ui.log.scrollTop = ui.log.scrollHeight;
+}
+function emit(label) {
+  ui.sent.textContent = label; ui.sent.className = label === "unsure" ? "unsure" : "";
+  ui.sentMeta.textContent = Board.connected ? "Sent over USB" : "Test mode: this is what would be sent";
+  logLine((Board.connected ? "sent        " : "would send  ") + label + "\\n");
+  ui.resend.disabled = false;
+  Board.send(label);
+}
+ui.resend.addEventListener("click", () => { if (Decider.sent) emit(Decider.sent); });
+
+// ---------- bars ----------
+let barEls = [];
+function buildBars(labels) {
+  ui.bars.innerHTML = ""; barEls = labels.map((l) => {
+    const row = document.createElement("div"); row.className = "bar";
+    row.innerHTML = '<div class="name"></div><div class="track"><div class="fill"></div></div><div class="pct">0%</div>';
+    row.querySelector(".name").textContent = l; ui.bars.appendChild(row);
+    return { row, fill: row.querySelector(".fill"), pct: row.querySelector(".pct") };
+  });
+}
+function showBars(probs) {
+  let best = 0; for (let i = 1; i < probs.length; i++) if (probs[i] > probs[best]) best = i;
+  probs.forEach((p, i) => {
+    const b = barEls[i]; if (!b) return;
+    b.fill.style.width = (p * 100).toFixed(1) + "%"; b.pct.textContent = Math.round(p * 100) + "%";
+    b.row.className = i === best ? "bar top" : "bar";
+  });
+}
+
+ui.thresh.addEventListener("input", () => ui.threshVal.textContent = ui.thresh.value);
+ui.hold.addEventListener("input", () => ui.holdVal.textContent = ui.hold.value);
+
+function handle(probs, labels, now) {
+  showBars(probs);
+  const out = Decider.step(probs, labels, +ui.thresh.value, +ui.hold.value, now);
+  if (out !== null) emit(out);
+}
+
+// ---------- loading Teachable Machine models ----------
+const loaded = {};
+function loadScript(src) {
+  if (loaded[src]) return loaded[src];
+  loaded[src] = new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = src; s.onload = res;
+    s.onerror = () => { delete loaded[src]; rej(new Error("Couldn't load a library. Check the internet connection.")); };
+    document.head.appendChild(s);
+  });
+  return loaded[src];
+}
+function baseUrl(raw) {
+  let u = raw.trim();
+  if (!u) throw new Error("Paste your model link first.");
+  if (!/^https:\/\//.test(u)) throw new Error("That doesn't look like a model link. It should start with https://teachablemachine.withgoogle.com/models/");
+  u = u.replace(/(model|metadata)\.json.*$/, "").replace(/[?#].*$/, "");
+  if (!u.endsWith("/")) u += "/";
+  return u;
+}
+
+let running = null; // { stop: fn }
+
+async function start() {
+  const base = baseUrl(ui.url.value);
+  setStatus("Loading your model…");
+  const res = await fetch(base + "metadata.json");
+  if (!res.ok) throw new Error("Couldn't find that model. In Teachable Machine: Export Model → Upload my model, then copy the link again.");
+  const meta = await res.json();
+  const kind = meta.wordLabels ? "audio" : (String(meta.packageName || "").includes("pose") ? "pose" : "image");
+  await loadScript(LIBS.tf);
+  Decider.reset();
+  if (kind === "image") return startImage(base);
+  if (kind === "pose") return startPose(base);
+  return startAudio(base);
+}
+
+async function startImage(base) {
+  await loadScript(LIBS.image);
+  const model = await tmImage.load(base + "model.json", base + "metadata.json");
+  const labels = model.getClassLabels();
+  buildBars(labels);
+  const cam = new tmImage.Webcam(SIZE, SIZE, true);
+  await cam.setup(); await cam.play();
+  ui.view.innerHTML = ""; ui.view.appendChild(cam.canvas); ui.viewLabel.textContent = "Camera · image model";
+  let on = true;
+  (async function loop() {
+    if (!on) return;
+    cam.update();
+    const pred = await model.predict(cam.canvas);
+    handle(pred.map((p) => p.probability), labels, performance.now());
+    requestAnimationFrame(loop);
+  })();
+  return { kind: "image", stop() { on = false; cam.stop(); } };
+}
+
+async function startPose(base) {
+  await loadScript(LIBS.pose);
+  const model = await tmPose.load(base + "model.json", base + "metadata.json");
+  const labels = model.getClassLabels();
+  buildBars(labels);
+  const cam = new tmPose.Webcam(SIZE, SIZE, true);
+  await cam.setup(); await cam.play();
+  const canvas = document.createElement("canvas"); canvas.width = SIZE; canvas.height = SIZE;
+  const ctx = canvas.getContext("2d");
+  ui.view.innerHTML = ""; ui.view.appendChild(canvas); ui.viewLabel.textContent = "Camera · pose model (stick figure)";
+  let on = true;
+  (async function loop() {
+    if (!on) return;
+    cam.update();
+    const { pose, posenetOutput } = await model.estimatePose(cam.canvas);
+    const pred = await model.predict(posenetOutput);
+    ctx.drawImage(cam.canvas, 0, 0);
+    if (pose) { tmPose.drawKeypoints(pose.keypoints, 0.5, ctx); tmPose.drawSkeleton(pose.keypoints, 0.5, ctx); }
+    handle(pred.map((p) => p.probability), labels, performance.now());
+    requestAnimationFrame(loop);
+  })();
+  return { kind: "pose", stop() { on = false; cam.stop(); } };
+}
+
+async function startAudio(base) {
+  await loadScript(LIBS.audio);
+  const rec = speechCommands.create("BROWSER_FFT", undefined, base + "model.json", base + "metadata.json");
+  await rec.ensureModelLoaded();
+  const labels = rec.wordLabels();
+  buildBars(labels);
+  ui.view.innerHTML = '<div style="font-size:22px;font-weight:bold;color:#14213D">🎤 Listening…</div>';
+  ui.viewLabel.textContent = "Microphone · sound model";
+  await rec.listen((result) => { handle(Array.from(result.scores), labels, performance.now()); },
+    { includeSpectrogram: false, probabilityThreshold: 0, invokeCallbackOnNoiseAndUnknown: true, overlapFactor: 0.5 });
+  return { kind: "audio", stop() { rec.stopListening(); } };
+}
+
+ui.start.addEventListener("click", async () => {
+  if (running) {
+    running.stop(); running = null; ui.start.textContent = "Start"; ui.view.textContent = "Stopped";
+    setStatus("Stopped. Paste a different link or click Start again."); return;
+  }
+  ui.start.disabled = true;
+  try {
+    running = await start();
+    ui.start.textContent = "Stop";
+    setStatus("Running a " + running.kind + " model." + (Board.connected ? " Sending to the micro:bit." : " Test mode: connect a micro:bit to send for real."), "ok");
+  } catch (e) {
+    running = null;
+    if (e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError")) setStatus("Chrome blocked the camera or microphone. Click the icon in the address bar, choose Allow, then Start again.", "err");
+    else if (e && e.name === "NotReadableError") setStatus("Another app is using the camera or microphone. Close Zoom, FaceTime or Photo Booth, then Start again.", "err");
+    else setStatus((e && e.message) || String(e), "err");
+  } finally { ui.start.disabled = false; }
+});
+
+if (!window.isSecureContext) setStatus("This page must be opened over https:// (for example from GitHub Pages) or the camera and USB won't work.", "err");
+else if (!("serial" in navigator)) setStatus("This browser can't connect to a micro:bit (it still works in test mode). Use Chrome or Edge on a laptop to connect.", "err");
+
+// Exposed for testing in the console.
+window.__bridge = { Decider, baseUrl };
+</script>
+</body>
+</html>
