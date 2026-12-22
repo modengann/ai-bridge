@@ -249,20 +249,24 @@ let running = null; // { stop: fn }
 async function start() {
   const base = baseUrl(ui.url.value);
   setStatus("Loading your model…");
-  const res = await fetch(base + "metadata.json");
+  // A fresh query string on every Start, so an updated model (same link, new classes)
+  // is never served from the browser cache. TensorFlow.js copies it onto the weights URLs too.
+  const v = "?v=" + Date.now();
+  const urls = { model: base + "model.json" + v, meta: base + "metadata.json" + v };
+  const res = await fetch(urls.meta, { cache: "no-store" });
   if (!res.ok) throw new Error("Couldn't find that model. In Teachable Machine: Export Model → Upload my model, then copy the link again.");
   const meta = await res.json();
   const kind = meta.wordLabels ? "audio" : (String(meta.packageName || "").includes("pose") ? "pose" : "image");
   await loadScript(LIBS.tf);
   Decider.reset();
-  if (kind === "image") return startImage(base);
-  if (kind === "pose") return startPose(base);
-  return startAudio(base);
+  if (kind === "image") return startImage(urls);
+  if (kind === "pose") return startPose(urls);
+  return startAudio(urls);
 }
 
-async function startImage(base) {
+async function startImage(urls) {
   await loadScript(LIBS.image);
-  const model = await tmImage.load(base + "model.json", base + "metadata.json");
+  const model = await tmImage.load(urls.model, urls.meta);
   const labels = model.getClassLabels();
   buildBars(labels);
   const cam = new tmImage.Webcam(SIZE, SIZE, true);
@@ -279,9 +283,9 @@ async function startImage(base) {
   return { kind: "image", stop() { on = false; cam.stop(); } };
 }
 
-async function startPose(base) {
+async function startPose(urls) {
   await loadScript(LIBS.pose);
-  const model = await tmPose.load(base + "model.json", base + "metadata.json");
+  const model = await tmPose.load(urls.model, urls.meta);
   const labels = model.getClassLabels();
   buildBars(labels);
   const cam = new tmPose.Webcam(SIZE, SIZE, true);
@@ -303,9 +307,9 @@ async function startPose(base) {
   return { kind: "pose", stop() { on = false; cam.stop(); } };
 }
 
-async function startAudio(base) {
+async function startAudio(urls) {
   await loadScript(LIBS.audio);
-  const rec = speechCommands.create("BROWSER_FFT", undefined, base + "model.json", base + "metadata.json");
+  const rec = speechCommands.create("BROWSER_FFT", undefined, urls.model, urls.meta);
   await rec.ensureModelLoaded();
   const labels = rec.wordLabels();
   buildBars(labels);
@@ -325,7 +329,7 @@ ui.start.addEventListener("click", async () => {
   try {
     running = await start();
     ui.start.textContent = "Stop";
-    setStatus("Running a " + running.kind + " model." + (Board.connected ? " Sending to the micro:bit." : " Test mode: connect a micro:bit to send for real."), "ok");
+    setStatus("Running a " + running.kind + " model with " + barEls.length + " classes." + (Board.connected ? " Sending to the micro:bit." : " Test mode: connect a micro:bit to send for real."), "ok");
   } catch (e) {
     running = null;
     if (e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError")) setStatus("Chrome blocked the camera or microphone. Click the icon in the address bar, choose Allow, then Start again.", "err");
